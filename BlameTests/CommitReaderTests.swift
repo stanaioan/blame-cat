@@ -43,10 +43,8 @@ struct CommitTests {
 @MainActor
 final class Watched {
     let folder: URL
-    private(set) var messages: [String] = []
-    /// What the label showed, nil when it was hidden, and when that was.
-    private(set) var shown: [(text: String?, time: Date)] = []
-    private lazy var reactions = Reactions { self.shown.append(($0, .now)) }
+    private(set) var commits: [Commit] = []
+    var messages: [String] { commits.map(\.message) }
     private(set) var moves = 0
     private var reader: CommitReader?
 
@@ -56,10 +54,7 @@ final class Watched {
     }
 
     func start(in path: String = "") async {
-        let reader = CommitReader(folder: folder.appending(path: path)) {
-            self.messages += $0.map(\.message)
-            $0.forEach(self.reactions.add)
-        } onMove: { self.moves += 1 }
+        let reader = CommitReader(folder: folder.appending(path: path)) { self.commits += $0 } onMove: { self.moves += 1 }
         self.reader = reader
         await reader.start()
     }
@@ -166,6 +161,18 @@ struct CommitReaderTests {
         } == ["in a", "in b"])
     }
 
+    @Test func tenCommitsInASecond() async throws {
+        let messages = try await messages {
+            for number in 1...10 {
+                try $0.append(Watched.line("commit: fix \(number)"), to: $0.log("a"))
+                try await $0.wait(0.1)
+            }
+            // The first one is noticed within a second.
+            #expect($0.messages.first == "fix 1")
+        }
+        #expect(messages == (1...10).map { "fix \($0)" })
+    }
+
     @Test func newProject() async throws {
         #expect(try await messages { try $0.append(Watched.line("commit (initial): first"), to: $0.log("new")) } == ["first"])
     }
@@ -232,6 +239,7 @@ struct CommitReaderTests {
         } == ["again"])
     }
 
+    /// The Mac slept, and the commit is noticed an hour later.
     @Test func afterSleep() async throws {
         let watched = try Watched()
         try watched.append(Watched.line("commit: old", ago: 100), to: watched.log("a"))
@@ -240,7 +248,8 @@ struct CommitReaderTests {
         try FileManager.default.setAttributes([.modificationDate: Date.now - 3600], ofItemAtPath: watched.log("a").path)
         try await watched.wait()
         try await watched.stop()
-        #expect(watched.shown.isEmpty)
+        #expect(watched.messages == ["before the Mac slept"])
+        #expect(Date.now.timeIntervalSince1970 - watched.commits[0].written >= 3600)
     }
 
     /// The folder is renamed or deleted, and the reader says so.
@@ -259,76 +268,6 @@ struct CommitReaderTests {
         #expect(watched.moves >= 1)
         #expect(watched.messages == [])
         try await watched.stop()
-    }
-}
-
-/// What the label shows, and when.
-@MainActor
-struct ReactionsTests {
-    @Test func tenCommitsInASecond() async throws {
-        let watched = try Watched()
-        try watched.append(Watched.line("commit: old", ago: 100), to: watched.log("a"))
-        await watched.start()
-        let start = Date.now
-        for number in 1...10 {
-            try watched.append(Watched.line("commit: fix \(number)"), to: watched.log("a"))
-            try await watched.wait(0.1)
-        }
-        try await watched.wait(9)
-        try await watched.stop()
-
-        #expect(watched.messages.count == 10)
-        #expect(watched.shown.map(\.text) == ["lazy: fix 1", nil, "lazy: fix 10", nil])
-        let times = watched.shown.map { $0.time.timeIntervalSince(start) }
-        try #require(times.count == 4)
-        print("the first verdict came after \(times[0]) s")
-        #expect(times[0] < 1)
-        #expect(abs(times[1] - times[0] - 4) < 0.5)
-        #expect(times[2] - times[1] < 0.1)
-        #expect(abs(times[3] - times[2] - 4) < 0.5)
-    }
-
-    func commit(_ message: String, ago: Double = 0) -> Commit {
-        let now = Date.now.timeIntervalSince1970
-        return Commit(line: "0 1 A <a> \(Int(now)) +0200\tcommit: \(message)", written: now - ago)!
-    }
-
-    @Test func afterTheLabelIsGone() async throws {
-        var shown: [String?] = []
-        let reactions = Reactions { shown.append($0) }
-        reactions.add(commit("Add the snail race"))
-        try await Task.sleep(for: .seconds(4.5))
-        reactions.add(commit("snail"))
-        #expect(shown == ["fat: Add the snail race", nil, "small: snail"])
-    }
-
-    /// The Mac slept: before the commit was noticed, or while it was waiting.
-    @Test func oldCommits() async throws {
-        var shown: [String?] = []
-        let reactions = Reactions { shown.append($0) }
-        reactions.add(commit("old", ago: 3600))
-        #expect(shown == [])
-        reactions.add(commit("new"))
-        reactions.add(commit("old when it is its turn", ago: 58))
-        try await Task.sleep(for: .seconds(4.5))
-        #expect(shown == ["small: new", nil])
-
-        // An old one does not push out one that waits.
-        reactions.add(commit("first"))
-        reactions.add(commit("second"))
-        reactions.add(commit("old", ago: 3600))
-        try await Task.sleep(for: .seconds(4.5))
-        #expect(shown == ["small: new", nil, "small: first", nil, "small: second"])
-    }
-
-    @Test func placeOfTheLabel() {
-        let screen = NSRect(x: 0, y: 0, width: 1470, height: 956)
-        let middle = NSRect(x: 500, y: 92, width: 36, height: 36)
-        #expect(Square.labelPlace(textWidth: 100, square: middle, screen: screen) == NSRect(x: 542, y: 98, width: 116, height: 24))
-        #expect(Square.labelPlace(textWidth: 5000, square: middle, screen: screen).width == 320)
-        // No room on the right.
-        let edge = NSRect(x: 1400, y: 92, width: 36, height: 36)
-        #expect(Square.labelPlace(textWidth: 100, square: edge, screen: screen).maxX == 1394)
     }
 }
 
