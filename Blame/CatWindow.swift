@@ -5,21 +5,30 @@ import AppKit
 final class CatWindow: NSObject {
     /// Why the cat is hidden, for the menu.
     private(set) var reason: String?
+    /// What she does, and which commit still waits.
+    private(set) var behavior = CatBehavior(lastCommit: Date.now.timeIntervalSince1970, isStill: false)
     /// When the last commit was written, in seconds since 1970.
-    var lastCommit = Date.now.timeIntervalSince1970 { didSet { play() } }
+    var lastCommit: Double {
+        get { behavior.lastCommit }
+        set {
+            behavior.lastCommit = newValue
+            if !behavior.isReacting { play() }
+        }
+    }
 
     private let dock = UserDefaults(suiteName: "com.apple.dock")!
     private let settings = ["persistent-apps", "persistent-others", "recent-apps", "show-recents", "tilesize", "orientation", "autohide"]
     /// What is above the edge. It is behind the Dock's own window, so that the name of an icon appears in front of her.
-    let body = CatWindow.panel(rows: 0..<CatPicture.dockRow, level: .floating)
-    /// What is below the edge. The tail hangs in front of the Dock.
-    let tail = CatWindow.panel(rows: CatPicture.dockRow..<CatPicture.height, level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1))
+    let body = CatWindow.panel(level: .floating)
+    /// What is below the edge. The tail hangs in front of the Dock, and the bone falls in front of it.
+    let tail = CatWindow.panel(level: NSWindow.Level(Int(CGWindowLevelForKey(.dockWindow)) + 1))
     private var panels: [NSPanel] { [body, tail] }
     /// The frame of the display with the Dock, as update() last saw it.
     private var display: NSRect?
     /// The number of the Dock's own window. It changes when the Dock starts again.
     private var dockWindow = kCGNullWindowID
     private var timer: Timer?
+    /// Shows her pictures. Nothing while she can't be seen.
     private var pictures: Task<Void, Never>?
     /// Finished pictures. She shows the same few again and again, and drawing them costs the most.
     private var images: [CatPose: CGImage] = [:]
@@ -29,18 +38,13 @@ final class CatWindow: NSObject {
     private static let locked = Notification.Name("com.apple.screenIsLocked")
     private static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
 
-    /// A window that shows only these rows of a picture. One pixel of the cat is 2 x 2 points.
-    private static func panel(rows: Range<Int>, level: NSWindow.Level) -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 2 * CatPicture.width, height: 2 * rows.count),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private static func panel(level: NSWindow.Level) -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let view = panel.contentView
         view?.wantsLayer = true
         // The pictures go straight into the layer, and nothing smooths them.
         view?.layerContentsRedrawPolicy = .never
         view?.layer?.magnificationFilter = .nearest
-        // A layer counts from the bottom.
-        let height = Double(CatPicture.height)
-        view?.layer?.contentsRect = CGRect(x: 0, y: (height - Double(rows.upperBound)) / height, width: 1, height: Double(rows.count) / height)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -59,7 +63,7 @@ final class CatWindow: NSObject {
         NSWorkspace.shared.addObserver(self, forKeyPath: "runningApplications", context: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(update), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for panel in panels {
-            NotificationCenter.default.addObserver(self, selector: #selector(play), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+            NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
         }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(play), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -73,9 +77,14 @@ final class CatWindow: NSObject {
         update()
     }
 
-    /// A commit wakes her, but not an old one that is noticed after the Mac slept.
+    /// She reacts to the newest commit.
     func notice(_ commits: [Commit]) {
-        lastCommit = commits.map(\.written).reduce(lastCommit, max)
+        guard let newest = commits.last else { return }
+        react(to: Verdict(message: newest.message), written: newest.written)
+    }
+
+    func react(to verdict: Verdict, written: Double = Date.now.timeIntervalSince1970) {
+        if behavior.notice(verdict, written: written) { play() }
     }
 
     nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
@@ -91,23 +100,36 @@ final class CatWindow: NSObject {
         default: isLocked = false
         }
         update()
-        play()
+        visibilityChanged()
     }
 
-    /// Shows one picture after the other, but only while she can be seen. In full screen her windows are not visible.
+    /// In full screen her windows are not visible.
+    private var canBeSeen: Bool {
+        panels.contains { $0.occlusionState.contains(.visible) } && !isScreenOff && !isLocked
+    }
+
+    @objc private func visibilityChanged() {
+        if canBeSeen != (pictures != nil) { play() }
+    }
+
+    /// Starts again, and shows one picture after the other, but only while she can be seen.
     @objc private func play() {
         pictures?.cancel()
-        guard panels.contains(where: { $0.occlusionState.contains(.visible) }), !isScreenOff, !isLocked else { return }
+        pictures = nil
+        behavior.stop()
+        guard canBeSeen else { return }
+        behavior.isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         pictures = Task {
-            var cat = CatBehavior(lastCommit: lastCommit, isStill: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             while !Task.isCancelled {
-                let (pose, seconds) = cat.next(at: Date.now.timeIntervalSince1970)
+                let (pose, seconds) = behavior.next(at: Date.now.timeIntervalSince1970)
                 let image = images[pose] ?? CatPicture(pose).image
-                images[pose] = image
+                // Not those of a reaction: they are many, and she needs each only once.
+                if !behavior.isReacting { images[pose] = image }
                 // At once, so that both windows change at the same moment.
                 for panel in panels { panel.contentView?.layer?.contents = image }
                 guard let seconds else { return }
-                try? await Task.sleep(for: .seconds(seconds))
+                // Exactly this long. Otherwise macOS makes 3.2 seconds out of 3.
+                try? await Task.sleep(for: .seconds(seconds), tolerance: .zero)
             }
         }
     }
@@ -145,10 +167,19 @@ final class CatWindow: NSObject {
 
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         let layout = DockLayout(settings: values, running: running.map { $0.bundleIdentifier ?? "?" }, screenWidth: screen.frame.width)
-        let corner = Self.corner(layout, on: screen.frame)
-        body.setFrameOrigin(corner)
-        tail.setFrameTopLeftPoint(corner)
+        place(at: Self.corner(layout, on: screen.frame), bottom: screen.frame.minY)
         panels.forEach { $0.orderFrontRegardless() }
+    }
+
+    /// Both windows meet at the corner. The lower one ends at the bottom of the screen: the bone falls out there, also if another display is below.
+    func place(at corner: NSPoint, bottom: Double) {
+        let height = Double(CatPicture.height), edge = Double(CatPicture.dockRow)
+        for (panel, first, count) in [(body, 0, edge), (tail, edge, (corner.y - bottom) / 2)] {
+            // One pixel of the cat is 2 x 2 points.
+            panel.setFrame(NSRect(x: corner.x, y: corner.y + 2 * (edge - first - count), width: Double(2 * CatPicture.width), height: 2 * count), display: false)
+            // A layer counts from the bottom, and in parts of the whole picture.
+            panel.contentView?.layer?.contentsRect = CGRect(x: 0, y: (height - first - count) / height, width: 1, height: count / height)
+        }
     }
 
     /// Where the two windows meet on the left, at the top edge of the Dock and always on whole points.

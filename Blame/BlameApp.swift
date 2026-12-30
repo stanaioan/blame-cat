@@ -36,6 +36,9 @@ struct BlameApp: App {
             #if DEBUG
             Button("Sleep now") { cat.lastCommit = 0 }
             Button("Wake up") { cat.lastCommit = Date.now.timeIntervalSince1970 }
+            Button("Fat fish") { cat.react(to: .fat) }
+            Button("Small fish") { cat.react(to: .small) }
+            Button("Bone") { cat.react(to: .lazy) }
             #endif
             Button("Quit") { NSApp.terminate(nil) }
         }
