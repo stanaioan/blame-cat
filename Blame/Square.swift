@@ -10,6 +10,10 @@ final class Square: NSObject {
     private let settings = ["persistent-apps", "persistent-others", "recent-apps", "show-recents", "tilesize", "orientation", "autohide"]
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 36, height: 36),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let square = NSView()
+    /// The verdict next to the square. It is in the same window, so it is never where the square is hidden.
+    private let label = NSView()
+    private let text = NSTextField(labelWithString: "")
     /// The frame of the display with the Dock, as update() last saw it.
     private var display: NSRect?
     /// The number of the Dock's own window. It changes when the Dock starts again.
@@ -17,10 +21,18 @@ final class Square: NSObject {
     private var timer: Timer?
 
     func start() {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.black.cgColor
-        panel.contentView = view
+        square.wantsLayer = true
+        square.layer?.backgroundColor = NSColor.black.cgColor
+        label.wantsLayer = true
+        label.layer?.backgroundColor = NSColor(white: 0.12, alpha: 1).cgColor
+        label.layer?.cornerRadius = 6
+        label.isHidden = true
+        text.textColor = .white
+        text.font = .systemFont(ofSize: 12)
+        text.lineBreakMode = .byTruncatingTail
+        label.addSubview(text)
+        panel.contentView?.addSubview(square)
+        panel.contentView?.addSubview(label)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -34,6 +46,13 @@ final class Square: NSObject {
         NSWorkspace.shared.addObserver(self, forKeyPath: "runningApplications", context: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         displaysChanged()
+    }
+
+    /// Shows a text next to the square, or hides it.
+    func say(_ message: String?) {
+        text.stringValue = message ?? ""
+        label.isHidden = message == nil
+        update()
     }
 
     nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
@@ -66,8 +85,21 @@ final class Square: NSObject {
 
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         let layout = DockLayout(settings: values, running: running.map { $0.bundleIdentifier ?? "?" }, screenWidth: screen.frame.width)
-        panel.setFrameOrigin(NSPoint(x: screen.frame.midX + layout.offset - panel.frame.width / 2, y: screen.frame.minY + layout.height))
+        let place = NSRect(x: screen.frame.midX + layout.offset - 18, y: screen.frame.minY + layout.height, width: 36, height: 36)
+        let labelPlace = Self.labelPlace(textWidth: text.fittingSize.width, square: place, screen: screen.frame)
+        let frame = label.isHidden ? place : place.union(labelPlace)
+        panel.setFrame(frame, display: true)
+        square.frame = place.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        label.frame = labelPlace.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        text.frame = label.bounds.insetBy(dx: 8, dy: 4)
         panel.orderFrontRegardless()
+    }
+
+    /// Right of the square, or left of it when the screen ends there. A text that is too long is cut off.
+    nonisolated static func labelPlace(textWidth: Double, square: NSRect, screen: NSRect) -> NSRect {
+        let width = min(textWidth.rounded(.up) + 16, 320)
+        let right = square.maxX + 6
+        return NSRect(x: right + width <= screen.maxX ? right : square.minX - 6 - width, y: square.midY - 12, width: width, height: 24)
     }
 
     /// The display with the Dock: the Dock's own window is as large as that display.
