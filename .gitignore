@@ -1,0 +1,6 @@
+.env
+.build/
+xcuserdata/
+.DS_Store
+CLAUDE.md
+.claude/
