@@ -1,5 +1,4 @@
-import CoreGraphics
-import Foundation
+import AppKit
 import Testing
 @testable import Blame
 
@@ -126,13 +125,37 @@ struct CatWindowTests {
         #expect(cat.lastCommit == start + 3)
     }
 
-    /// Her middle is above the middle of the icon, and row 52 begins at the top edge of the Dock. Also on a display that is not the first.
+    /// Drawn one below the other, her two windows give the whole picture, and no row is missing at the edge.
+    @Test(arguments: [CatPose.idle(0), .idle(75), .sleep(0)])
+    func twoWindows(pose: CatPose) throws {
+        let cat = CatWindow()
+        let picture = CatPicture(pose)
+        #expect(cat.body.level.rawValue < CGWindowLevelForKey(.dockWindow) && cat.tail.level.rawValue > CGWindowLevelForKey(.dockWindow))
+        var rows: [String] = []
+        for panel in [cat.body, cat.tail] {
+            let layer = try #require(panel.contentView?.layer)
+            layer.contents = picture.image
+            // Half the size, so that one letter is one point. Outside of a window macOS smooths what it makes larger.
+            let height = Int(layer.bounds.height) / 2
+            let context = try #require(CGContext(data: nil, width: 76, height: height, bitsPerComponent: 8, bytesPerRow: 4 * 76,
+                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.scaleBy(x: 0.5, y: 0.5)
+            layer.render(in: context)
+            let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            for row in 0..<height {
+                rows.append((0..<76).map { bytes[4 * (76 * row + $0) + 3] == 0 ? "." : "#" }.joined())
+            }
+        }
+        #expect(rows == picture.rows.map { $0.map { $0 == "." ? "." : "#" }.joined() })
+    }
+
+    /// Her middle is above the middle of the icon, and her two windows meet at the top edge of the Dock. Also on a display that is not the first.
     @Test(arguments: [16, 47.3, 48, 66.7, 67, 128])
     func wholePoints(tile: Double) {
         let layout = DockLayout(settings: ["tilesize": tile, "persistent-apps": DockLayoutTests.tiles(DockLayoutTests.apps)], running: [], screenWidth: 1920)
-        let corner = CatWindow.origin(layout, on: CGRect(x: 1470, y: -124, width: 1920, height: 1080))
+        let corner = CatWindow.corner(layout, on: CGRect(x: 1470, y: -124, width: 1920, height: 1080))
         #expect(corner.x == corner.x.rounded() && corner.y == corner.y.rounded())
         #expect(abs(corner.x + 2 * 31 - (1470 + 960 + layout.offset)) <= 0.5)
-        #expect(abs(corner.y + 2 * (98 - 52) - (-124 + layout.height)) <= 0.5)
+        #expect(abs(corner.y - (-124 + layout.height)) <= 0.5)
     }
 }
