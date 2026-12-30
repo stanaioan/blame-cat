@@ -3,7 +3,7 @@ import AppKit
 /// The cat on the top edge of the Dock. She is made of two windows that meet at this edge.
 @Observable
 final class CatWindow: NSObject {
-    /// Why the cat is hidden, for the menu.
+    /// Why the cat is hidden, for the panel.
     private(set) var reason: String?
     /// What she does, and which commit still waits.
     private(set) var behavior = CatBehavior(lastCommit: Date.now.timeIntervalSince1970, isStill: false)
@@ -12,9 +12,15 @@ final class CatWindow: NSObject {
         get { behavior.lastCommit }
         set {
             behavior.lastCommit = newValue
+            setAlarm()
             if !behavior.isReacting { play() }
         }
     }
+    /// The last commit and what she thinks of it, for the panel. Only in memory: it is never saved.
+    private(set) var judged: (message: String, verdict: Verdict, written: Double)?
+    /// Whether her eyes are closed in the menu bar and in the panel. Also right while she can't be seen on the Dock.
+    private(set) var isAsleep = false
+    private var alarm: Task<Void, Never>?
 
     private let dock = UserDefaults(suiteName: "com.apple.dock")!
     private let settings = ["persistent-apps", "persistent-others", "recent-apps", "show-recents", "tilesize", "orientation", "autohide"]
@@ -74,17 +80,36 @@ final class CatWindow: NSObject {
             // Also while another app is in front.
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenChanged), name: name, object: nil, suspensionBehavior: .deliverImmediately)
         }
+        setAlarm()
         update()
     }
 
     /// She reacts to the newest commit.
     func notice(_ commits: [Commit]) {
         guard let newest = commits.last else { return }
-        react(to: Verdict(message: newest.message), written: newest.written)
+        let verdict = Verdict(message: newest.message)
+        // After the Mac slept, an old commit can be noticed after a newer one.
+        if newest.written >= judged?.written ?? 0 { judged = (newest.message, verdict, newest.written) }
+        react(to: verdict, written: newest.written)
     }
 
     func react(to verdict: Verdict, written: Double = Date.now.timeIntervalSince1970) {
-        if behavior.notice(verdict, written: written) { play() }
+        let canReact = behavior.notice(verdict, written: written)
+        setAlarm()
+        if canReact { play() }
+    }
+
+    /// Opens her eyes, and closes them when it is time to sleep.
+    private func setAlarm() {
+        alarm?.cancel()
+        let left = behavior.bedtime - Date.now.timeIntervalSince1970
+        isAsleep = left <= 0
+        guard left > 0 else { return }
+        alarm = Task {
+            // Its clock also goes on while the Mac sleeps.
+            guard (try? await Task.sleep(for: .seconds(left))) != nil else { return }
+            isAsleep = true
+        }
     }
 
     nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {

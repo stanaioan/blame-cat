@@ -4,8 +4,10 @@ import AppKit
 @Observable
 final class ProjectsFolder {
     private static let noFolder = "No projects folder yet"
-    /// For the menu: the name of the folder, or what is wrong with it.
+    /// For the panel: the name of the folder, or what is wrong with it.
     private(set) var title = noFolder
+    /// Whether the title is the name of a folder.
+    var isWatching: Bool { title == folder?.lastPathComponent }
 
     private let defaults: UserDefaults
     private let onCommits: @MainActor ([Commit]) -> Void
@@ -26,7 +28,7 @@ final class ProjectsFolder {
         return true
     }
 
-    /// Opens the folder window. It does not wait for an answer: with runModal the whole menu would be gray meanwhile, also Quit.
+    /// Opens the folder window. It does not wait for an answer: with runModal the panel would not work meanwhile, not even Quit.
     func choose(closed: @escaping () -> Void = {}) {
         NSApp.activate()
         if let window { return window.makeKeyAndOrderFront(nil) }
@@ -45,7 +47,7 @@ final class ProjectsFolder {
     }
 
     #if DEBUG
-    /// What a new user sees. The folder stays, and the menu shows it again when the window is closed.
+    /// What a new user sees. The folder stays, and the panel shows it again when the window is closed.
     func showFirstStart() {
         guard window == nil else { return choose() }
         let old = title
@@ -55,7 +57,7 @@ final class ProjectsFolder {
     #endif
 
     func remember(_ url: URL) {
-        // Without a bookmark there is still something to open, so that the menu says what is wrong.
+        // Without a bookmark there is still something to open, so that the panel says what is wrong.
         let bookmark = try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess])
         defaults.set(bookmark ?? Data(), forKey: "folder")
     }

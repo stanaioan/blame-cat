@@ -13,7 +13,7 @@ protocol LoginItemService {
 @Observable
 final class LoginItem {
     private(set) var status = SMAppService.Status.notRegistered
-    /// Why the last click did not work. The menu closes with the click, so this stays for the next time it opens.
+    /// Why the last click did not work. It stays until the next try, or until something changes.
     private(set) var problem: String?
 
     @ObservationIgnored private let service: LoginItemService

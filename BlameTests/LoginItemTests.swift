@@ -68,7 +68,7 @@ import Testing
         #expect(!login.isOn && login.needsApproval && login.problem == nil)
     }
 
-    @Test func theReasonIsStillThereWhenTheMenuOpensAgain() {
+    @Test func theReasonIsStillThereWhenThePanelOpensAgain() {
         let service = FakeLoginItemService(.notRegistered, error: Self.failure(1, "Operation not permitted"))
         let login = LoginItem(service: service)
         login.turn(on: true)

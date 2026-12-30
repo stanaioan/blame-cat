@@ -317,6 +317,39 @@ struct CatWindowTests {
         #expect(behavior.next(at: cat.lastCommit).pose == .reaction(verdict, 0))
     }
 
+    /// The panel shows the newest commit, also when an older one is noticed after it.
+    @Test func theLastCommit() {
+        let cat = CatWindow()
+        #expect(cat.judged == nil)
+        let now = cat.lastCommit
+        cat.notice([commit("Add the snail race", written: now), commit("fix", written: now + 5)])
+        cat.notice([commit("weekly bar fix", written: now - 60)])
+        #expect(cat.judged?.message == "fix")
+        #expect(cat.judged?.verdict == .lazy)
+        #expect(cat.judged?.written == now + 5)
+    }
+
+    /// The eyes in the menu bar close 20 minutes after the last commit and open with the next one, also while she can't be seen.
+    @Test func herEyesInTheMenuBar() async throws {
+        let cat = CatWindow()
+        #expect(!cat.isAsleep)
+        cat.lastCommit = Date.now.timeIntervalSince1970 - 20 * 60 + 0.5
+        #expect(!cat.isAsleep)
+        try await Task.sleep(for: .seconds(1))
+        #expect(cat.isAsleep)
+        cat.notice([commit(written: Date.now.timeIntervalSince1970)])
+        #expect(!cat.isAsleep)
+    }
+
+    /// A commit just before she falls asleep: the old alarm must not close her eyes.
+    @Test func aCommitJustBeforeSheFallsAsleep() async throws {
+        let cat = CatWindow()
+        cat.lastCommit = Date.now.timeIntervalSince1970 - 20 * 60 + 0.5
+        cat.notice([commit(written: Date.now.timeIntervalSince1970)])
+        try await Task.sleep(for: .seconds(1))
+        #expect(!cat.isAsleep)
+    }
+
     /// Her windows meet at the top edge of the Dock and end at the bottom of the screen, for a small and a high Dock.
     /// Drawn one below the other they give the whole picture, and no row is missing at the edge.
     @Test(arguments: [CatPose.idle(0), .idle(75), .sleep(0), .reaction(.lazy, 72)], [35.0, 63, 92, 155])

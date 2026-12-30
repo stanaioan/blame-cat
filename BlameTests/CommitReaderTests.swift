@@ -281,22 +281,26 @@ struct ProjectsFolderTests {
         let projects = ProjectsFolder(defaults: defaults) { _ in }
         projects.open()
         #expect(projects.title == "No projects folder yet")
+        #expect(!projects.isWatching)
 
         let parent = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: parent.appending(path: "Projects"), withIntermediateDirectories: true)
         projects.remember(parent.appending(path: "Projects"))
         projects.open()
         #expect(projects.title == "Projects")
+        #expect(projects.isWatching)
         try await Task.sleep(for: .seconds(2))
 
         // Renamed while the app runs: the name follows.
         try FileManager.default.moveItem(at: parent.appending(path: "Projects"), to: parent.appending(path: "Work"))
         try await Task.sleep(for: .seconds(4))
         #expect(projects.title == "Work")
+        #expect(projects.isWatching)
 
         try FileManager.default.removeItem(at: parent)
         try await Task.sleep(for: .seconds(4))
         #expect(projects.title == "Choose the folder again")
+        #expect(!projects.isWatching)
 
         // The same after the app starts again, and with a bookmark that is broken.
         let restarted = ProjectsFolder(defaults: defaults) { _ in }

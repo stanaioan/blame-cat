@@ -16,7 +16,7 @@ nonisolated struct CatBehavior {
 
     var isReacting: Bool { current != nil }
     /// After 20 minutes without a commit she sleeps.
-    private var bedtime: Double { lastCommit + 20 * 60 }
+    var bedtime: Double { lastCommit + 20 * 60 }
 
     init(lastCommit: Double, isStill: Bool) {
         self.lastCommit = lastCommit

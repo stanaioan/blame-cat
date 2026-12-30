@@ -181,7 +181,7 @@ nonisolated struct CatPicture {
 
     /// The bone turns around its middle.
     private mutating func turnBone(x: Int, y: Int, degrees: Int) {
-        let bone = Self.bone.split(separator: "\n").map { Array($0.unicodeScalars) }
+        let bone = Self.letters(Self.bone)
         let angle = Double(degrees) * .pi / 180, sine = sin(angle), cosine = cos(angle)
         for row in -11..<11 where y + 3 + row < Self.height {
             for column in -11..<11 {
@@ -220,12 +220,53 @@ nonisolated struct CatPicture {
         }
     }
 
+    var image: CGImage { Self.image(rows) }
+
     /// One pixel for each letter.
-    var image: CGImage {
-        let bytes = rows.joined().flatMap { Self.colors[$0] ?? [0, 0, 0, 0] }
-        return CGImage(width: Self.width, height: Self.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * Self.width,
+    static func image(_ rows: [[Unicode.Scalar]]) -> CGImage {
+        let bytes = rows.joined().flatMap { colors[$0] ?? [0, 0, 0, 0] }
+        return CGImage(width: rows[0].count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * rows[0].count,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+
+    // MARK: Menu bar and panel
+
+    /// Her eyes and her nose alone.
+    static func face(isAsleep: Bool) -> [[Unicode.Scalar]] {
+        letters(isAsleep ? sleepingFace : face)
+    }
+
+    /// What she gets for a commit.
+    static func gift(for verdict: Verdict) -> [[Unicode.Scalar]] {
+        switch verdict {
+        case .fat: letters(fatFish)
+        case .small: letters(smallFish)
+        case .lazy: letters(bone)
+        }
+    }
+
+    /// Her face for the menu bar, one pixel for each point: a letter is 2 x 2 points, and around everything there is an edge of one point,
+    /// so that she can be seen on a light menu bar too.
+    static func menuBar(isAsleep: Bool) -> [[Unicode.Scalar]] {
+        let face = enlarged(face(isAsleep: isAsleep), by: 2)
+        func letter(_ x: Int, _ y: Int) -> Unicode.Scalar {
+            face.indices.contains(y) && face[y].indices.contains(x) ? face[y][x] : "."
+        }
+        return (-1...face.count).map { y in
+            (-1...face[0].count).map { x in
+                if letter(x, y) != "." { return letter(x, y) }
+                return [letter(x - 1, y), letter(x + 1, y), letter(x, y - 1), letter(x, y + 1)].allSatisfy { $0 == "." } ? "." : "e"
+            }
+        }
+    }
+
+    static func enlarged(_ rows: [[Unicode.Scalar]], by scale: Int) -> [[Unicode.Scalar]] {
+        rows.flatMap { row in repeatElement(row.flatMap { repeatElement($0, count: scale) }, count: scale) }
+    }
+
+    private static func letters(_ part: String) -> [[Unicode.Scalar]] {
+        part.split(separator: "\n").map { Array($0.unicodeScalars) }
     }
 
     // MARK: Parts
@@ -234,6 +275,7 @@ nonisolated struct CatPicture {
         "B": [19, 19, 24, 255], "h": [50, 50, 62, 255], "p": [98, 68, 78, 255], "N": [206, 128, 124, 255],
         "Y": [252, 206, 62, 255], "y": [214, 160, 40, 255], "K": [12, 12, 16, 255], "o": [92, 92, 108, 255],
         "W": [238, 238, 232, 255], "F": [150, 176, 196, 255], "f": [108, 134, 158, 255], "R": [214, 84, 74, 255],
+        "e": [20, 20, 26, 255],
     ]
 
     private enum Eyes: String {
@@ -268,6 +310,20 @@ nonisolated struct CatPicture {
             """
     }
 
+    private static let face = """
+        hhhhh....hhhhh
+        YYKYY....YYKYY
+        .YKY......YKY.
+        ..............
+        ......NN......
+        """
+    private static let sleepingFace = """
+        ..............
+        yyyyy....yyyyy
+        ..............
+        ..............
+        ......NN......
+        """
     private static let head = """
         .B..............B.
         .BB............BB.

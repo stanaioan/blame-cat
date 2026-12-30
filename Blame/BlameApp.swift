@@ -26,8 +26,8 @@ struct BlameApp: App {
         projects = ProjectsFolder(onCommits: cat.notice)
 
         guard !Self.isTesting else { return }
-        // Each time the menu opens, just before it is on the screen: this can change in System Settings at any time.
-        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [login] _ in
+        // Each time the panel opens: this can change in System Settings at any time.
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [login] _ in
             MainActor.assumeIsolated { login.refresh() }
         }
         // The first turn of the run loop, when the app can have windows.
@@ -43,24 +43,26 @@ struct BlameApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Blame", isInserted: .constant(!Self.isTesting)) {
-            if let reason = cat.reason { Text(reason) }
-            Text(projects.title)
-            Button("Choose projects folder…") { projects.choose() }
-            #if DEBUG
-            Button("Sleep now") { cat.lastCommit = 0 }
-            Button("Wake up") { cat.lastCommit = Date.now.timeIntervalSince1970 }
-            Button("Fat fish") { cat.react(to: .fat) }
-            Button("Small fish") { cat.react(to: .small) }
-            Button("Bone") { cat.react(to: .lazy) }
-            Button("First start") { projects.showFirstStart() }
-            #endif
-            Toggle("Open at login", isOn: Binding { login.isOn } set: { login.turn(on: $0) })
-            if login.needsApproval {
-                Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
-            }
-            if let problem = login.problem { Text(problem) }
-            Button("Quit") { NSApp.terminate(nil) }
+        MenuBarExtra(isInserted: .constant(!Self.isTesting)) {
+            Panel(cat: cat, projects: projects, login: login)
+        } label: {
+            Image(nsImage: cat.isAsleep ? Self.closedEyes : Self.openEyes)
+                .accessibilityLabel("Blame")
         }
+        .menuBarExtraStyle(.window)
+    }
+
+    private static let openEyes = eyes(isAsleep: false), closedEyes = eyes(isAsleep: true)
+
+    /// Sharp on every display: one picture for normal ones, and one for Retina.
+    static func eyes(isAsleep: Bool) -> NSImage {
+        let rows = CatPicture.menuBar(isAsleep: isAsleep)
+        let image = NSImage(size: NSSize(width: rows[0].count, height: rows.count))
+        for scale in [1, 2] {
+            let picture = NSBitmapImageRep(cgImage: CatPicture.image(CatPicture.enlarged(rows, by: scale)))
+            picture.size = image.size
+            image.addRepresentation(picture)
+        }
+        return image
     }
 }
