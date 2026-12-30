@@ -3,28 +3,56 @@ import AppKit
 /// The folder with the user's projects. The app may only read it, also after it starts again.
 @Observable
 final class ProjectsFolder {
-    /// For the menu: the name of the folder, or what is wrong with it. Nothing if no folder was ever chosen.
-    private(set) var title: String?
+    private static let noFolder = "No projects folder yet"
+    /// For the menu: the name of the folder, or what is wrong with it.
+    private(set) var title = noFolder
 
     private let defaults: UserDefaults
     private let onCommits: @MainActor ([Commit]) -> Void
     private var folder: URL?
     private var reader: CommitReader?
+    /// The folder window, while it is open.
+    private var window: NSOpenPanel?
 
     init(defaults: UserDefaults = .standard, onCommits: @escaping @MainActor ([Commit]) -> Void) {
         self.defaults = defaults
         self.onCommits = onCommits
     }
 
-    func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        remember(url)
-        open()
+    /// Whether the folder window opens by itself. Yes only once, ever, and only if no folder was ever chosen.
+    func asksAtStart() -> Bool {
+        guard defaults.object(forKey: "folder") == nil, !defaults.bool(forKey: "hasAsked") else { return false }
+        defaults.set(true, forKey: "hasAsked")
+        return true
     }
+
+    /// Opens the folder window. It does not wait for an answer: with runModal the whole menu would be gray meanwhile, also Quit.
+    func choose(closed: @escaping () -> Void = {}) {
+        NSApp.activate()
+        if let window { return window.makeKeyAndOrderFront(nil) }
+        let window = NSOpenPanel()
+        window.canChooseFiles = false
+        window.canChooseDirectories = true
+        window.message = "Choose the folder with your projects. Blame only looks at commit messages, and nothing leaves your Mac."
+        window.prompt = "Choose"
+        self.window = window
+        window.begin { [self] response in
+            self.window = nil
+            guard response == .OK, let url = window.url else { return closed() }
+            remember(url)
+            open()
+        }
+    }
+
+    #if DEBUG
+    /// What a new user sees. The folder stays, and the menu shows it again when the window is closed.
+    func showFirstStart() {
+        guard window == nil else { return choose() }
+        let old = title
+        title = Self.noFolder
+        choose { [self] in title = old }
+    }
+    #endif
 
     func remember(_ url: URL) {
         // Without a bookmark there is still something to open, so that the menu says what is wrong.
@@ -51,7 +79,7 @@ final class ProjectsFolder {
     }
 
     private func close() {
-        title = nil
+        title = Self.noFolder
         if let reader, let folder {
             Task {
                 await reader.stop()

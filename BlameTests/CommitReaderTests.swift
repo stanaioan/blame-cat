@@ -280,7 +280,7 @@ struct ProjectsFolderTests {
         defaults.removePersistentDomain(forName: "BlameTests")
         let projects = ProjectsFolder(defaults: defaults) { _ in }
         projects.open()
-        #expect(projects.title == nil)
+        #expect(projects.title == "No projects folder yet")
 
         let parent = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: parent.appending(path: "Projects"), withIntermediateDirectories: true)
@@ -305,5 +305,19 @@ struct ProjectsFolderTests {
         defaults.set(Data("broken".utf8), forKey: "folder")
         restarted.open()
         #expect(restarted.title == "Choose the folder again")
+    }
+
+    @Test func asksOnlyAtTheFirstStart() {
+        let defaults = UserDefaults(suiteName: "BlameTests.start")!
+        defer { defaults.removePersistentDomain(forName: "BlameTests.start") }
+        defaults.removePersistentDomain(forName: "BlameTests.start")
+        #expect(ProjectsFolder(defaults: defaults) { _ in }.asksAtStart())
+        // The window was closed without a folder. Nothing comes back, however often the app starts.
+        for _ in 1...3 { #expect(!ProjectsFolder(defaults: defaults) { _ in }.asksAtStart()) }
+
+        // Whoever has chosen a folder before is not asked, also if it can't be opened any more.
+        defaults.removePersistentDomain(forName: "BlameTests.start")
+        defaults.set(Data(), forKey: "folder")
+        #expect(!ProjectsFolder(defaults: defaults) { _ in }.asksAtStart())
     }
 }
